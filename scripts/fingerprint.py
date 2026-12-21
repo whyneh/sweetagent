@@ -54,7 +54,7 @@ def evidence_file(root, name, create=False):
             raise ValueError(f"expected directory: {directory}")
     path = root / name
     if not create and not stat.S_ISREG(checked_stat(path).st_mode):
-        raise ValueError(f"invalid baseline: {name}")
+        raise ValueError(f"invalid evidence file: {name}")
     return path
 
 
@@ -373,7 +373,39 @@ def build_baseline(args, root, evidence, source, info):
     return scope, files, output
 
 
+def stage_file(evidence, stage, number):
+    role = "review" if stage in ("F2", "F3") else "commander"
+    return evidence / f"{role}-R{number}" / f"{stage}.json"
+
+
+def verify_round(root, evidence, report, rows):
+    """Compare saved manifests to this F4 scan, without rescanning the product."""
+    identity = ("task", "contract", "baseline_version", "round", "base", "scope")
+    later = datetime.fromisoformat(report["time"])
+    for stage in ("F3", "F2", "F1"):
+        name = stage_file(evidence, stage, report["round"])
+        saved = json.loads(evidence_file(root, name).read_bytes())
+        if (saved["stage"] != stage or saved["path"] != name.as_posix() or
+                any(saved[key] != report[key] for key in identity)):
+            raise ValueError(f"{stage} freeze identity differs from F4")
+        timestamp = datetime.fromisoformat(saved["time"])
+        if timestamp > later:
+            raise ValueError(f"{stage} recorded out of order")
+        later = timestamp
+        expected_match = None if stage == "F1" else True
+        if (saved["matches"] is not expected_match or saved["overall"] != report["overall"] or
+                saved["counts"] != report["counts"] or saved["entries"] != rows):
+            raise ValueError(f"{stage} manifest differs from F4")
+        if stage == "F2":
+            # A separate original source is allowed; its evidence belongs in the review.
+            if not isinstance(saved["original_checked"], bool):
+                raise ValueError("invalid F2 original check status")
+            report["f2_original_checked"] = saved["original_checked"]
+
+
 def run(args):
+    if args.verify_round and args.stage != "F4":
+        raise ValueError("--verify-round only applies to F4")
     root = args.root.absolute()
     if not stat.S_ISDIR(checked_stat(root).st_mode):
         raise ValueError("project root must be a directory")
@@ -426,8 +458,7 @@ def run(args):
         if args.stage == "check":
             expected = expected or doc["overall"]
         else:
-            role = "review" if args.stage in ("F2", "F3") else "commander"
-            output = evidence / f"{role}-R{args.round}" / f"{args.stage}.json"
+            output = stage_file(evidence, args.stage, args.round)
 
     entries, overall = fingerprint(original, current)
     matches = expected == overall if expected is not None else None
@@ -435,6 +466,11 @@ def run(args):
                   baseline_version=version, round=args.round, scope=scope,
                   time=datetime.now(timezone.utc).isoformat(), overall=overall,
                   counts=dict(Counter(row[0] for row in entries)), matches=matches, **info)
+    if args.verify_round:
+        # Preserve the usual mismatch manifest and exit code if the live tree changed.
+        if matches:
+            verify_round(root, evidence, report, entries)
+        report["round_verified"] = matches
     if args.start and matches:
         marker = evidence / "commander-start/start.json"
         publish(evidence_file(root, marker, create=True), json.dumps(report).encode("utf-8"))
@@ -445,6 +481,9 @@ def run(args):
         publish(evidence_file(root, output, create=True), data)
         if args.stage == "baseline":
             report["base"] = hashlib.sha256(data).hexdigest()
+        elif args.stage == "F1":
+            # Show the commander only the changed paths; keep full entries in evidence.
+            report["changes"] = [[status, name] for status, name, _, _ in entries if status != "U"]
     print(json.dumps(report))
     return 1 if matches is False else 0
 
@@ -472,6 +511,8 @@ def main():
     parser.add_argument("--round", type=int, help="positive review round")
     parser.add_argument("--base", help="SHA-256 of baseline.json recorded in the contract")
     parser.add_argument("--expect", help="F1 digest for F2-F4, or known pre-approval value for check")
+    parser.add_argument("--verify-round", action="store_true",
+                        help="F4: also check F1-F3 identities, order, results and full manifests")
     parser.add_argument("--original", type=Path, help="original tree for baseline, check or F2")
     try:
         return run(parser.parse_args())

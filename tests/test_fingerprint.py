@@ -40,11 +40,18 @@ class FingerprintTests(unittest.TestCase):
             self.assertIn(b"UNVERIFIED", result.stderr)
             return
         summary = json.loads(result.stdout)
+        if stage == "F1":
+            self.assertNotIn("entries", summary)
+            self.changes = summary["changes"]
         if stage == "check":
             self.assertEqual(summary["matches"], code == 0)
             return summary
         manifest = json.loads((self.root / summary["path"]).read_text(encoding="utf-8"))
         self.assertEqual(summary["overall"], manifest["overall"])
+        if "--verify-round" in options:
+            self.assertEqual(summary["round_verified"], code == 0)
+            if code == 0:
+                self.assertEqual(summary["f2_original_checked"], manifest["f2_original_checked"])
         if stage == "baseline":
             self.base_file = self.root / summary["path"]
             self.base = sha(self.base_file.read_bytes())
@@ -83,6 +90,51 @@ class FingerprintTests(unittest.TestCase):
             self.assertEqual(manifest["stage"], stage)
             self.assertIn("review-R1" if stage in ("F2", "F3") else "commander-R1",
                           manifest["path"])
+
+        self.assertEqual(self.changes, [row[:2] for row in rows if row[0] != "U"])
+
+    def review(self, *baseline_options):
+        self.put("src/file", b"old")
+        self.cli("baseline", *baseline_options)
+        self.put("src/file", b"new")
+        first = self.cli("F1")
+        common = ("--expect", first["overall"])
+        second = self.cli("F2", *common)
+        third = self.cli("F3", *common)
+        return (first, second, third), (*common, "--verify-round")
+
+    def test_f4_verifies_saved_round_and_reports_external_original_requirement(self):
+        _, opts = self.review()
+        verified = self.cli("F4", *opts)
+        self.assertTrue(verified["round_verified"])
+        self.assertFalse(verified["f2_original_checked"])
+
+    def test_f4_rejects_missing_mismatched_or_corrupted_evidence(self):
+        (first, second, third), opts = self.review("--preserve", "src/file")
+        for original, key, bad in [
+            (first, "stage", "F2"), (first, "contract", "V2"), (first, "round", 2),
+            (first, "base", "0" * 64), (first, "scope", {}), (second, "matches", False),
+            (second, "original_checked", "true"), (second, "overall", "0" * 64),
+            (third, "time", "2000-01-01T00:00:00+00:00"), (third, "path", "elsewhere"),
+            (third, "entries", []), (third, "counts", {}),
+        ]:
+            with self.subTest(stage=original["stage"], key=key):
+                path = self.root / original["path"]
+                path.write_text(json.dumps({**original, key: bad}), encoding="utf-8")
+                self.cli("F4", *opts, code=2)
+                path.write_text(json.dumps(original), encoding="utf-8")
+        self.cli("F4", *opts, "--round", "2", code=2)
+        self.cli("F1", "--round", "2", "--verify-round", code=2)
+        result = self.cli("F4", *opts)
+        self.assertTrue(result["f2_original_checked"])
+        self.assertTrue(result["round_verified"])
+
+    def test_f4_live_mismatch_preserves_evidence_without_verifying_round(self):
+        _, opts = self.review()
+        self.put("unexpected")
+        result = self.cli("F4", *opts, code=1)
+        self.assertFalse(result["round_verified"])
+        self.assertEqual(result["counts"], {"M": 1, "A": 1})
 
     def test_process_records_excluded_and_new_files_detected(self):
         self.put(".sweetagent/INDEX.md")
