@@ -172,8 +172,10 @@ def run(args):
         require(not os.path.lexists(work), "task path exists; resume it or choose another ID")
         require(git(root, "show-ref", "--verify", "--quiet", "refs/heads/" + name,
                     allowed=(0, 1)).returncode == 1, "task branch exists; do not overwrite it")
-        require(not paths(root, "ls-tree", "--name-only", "-z", base, "--", ".sweetagent"),
-                "reserved .sweetagent path already tracked in starting commit")
+        entries = paths(root, "ls-tree", "-r", "-z", base, "--", ".sweetagent")
+        require(all(re.fullmatch(r"100(?:644|755) blob [0-9a-f]+\t\.sweetagent/agents\.md", entry)
+                    for entry in entries),
+                "only a regular .sweetagent/agents.md may be tracked in starting commit")
         # Avoid nesting a new worktree inside an unrelated project.
         require(git(parent, "rev-parse", "--git-dir", allowed=(0, 128)).returncode != 0,
                 "choose a parent directory outside other Git repositories")
@@ -188,7 +190,8 @@ def run(args):
         require(commit(work, "HEAD") == base, "unexpected starting commit")
         if args.full:
             records = work / ".sweetagent"
-            records.mkdir(mode=0o700)
+            records.mkdir(mode=0o700, exist_ok=bool(entries))
+            require(not records.is_symlink(), "refuse a linked records directory")
             with (records / ".gitignore").open("x", encoding="utf-8") as ignore:
                 ignore.write("*\n")
         return dict(info, status="STARTED")

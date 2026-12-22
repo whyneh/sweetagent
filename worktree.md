@@ -15,7 +15,7 @@ python -B "K/scripts/worktree.py" start --root "P" --task demo --full
 
 以上二选一，保存返回的 `worktree=W`、`base=B`、`branch`、`target=R`。Lite 只在对话中记住，Full 的 `T=W/.sweetagent/` 直接存本任务的全部记录和临时材料。助手仅在 Full 初始化 `T/.gitignore`（内容为 `*`，包括忽略自身）。不改项目 `.gitignore`、共享 Git 排除配置或在 `P` 建索引。禁止强制添加记录。Lite 不建档；确需临时文件也只在 `W` 内隔离并避免纳入交付。
 
-无 Python 时可等价使用 `git -C P worktree add -b sweetagent/<任务ID> W B`，先核实 `P`、已提交起点、路径和分支均可安全使用，`B` 没有占用 `.sweetagent`，Full 再创建上述忽略目录。无 Git、无提交、外部权限不足或成员无法访问 `W` 时说明缺口，申请必要权限或询问可用外部目录；不退回原目录开发、不重复创建、不自动初始化仓库。
+无 Python 时可等价使用 `git -C P worktree add -b sweetagent/<任务ID> W B`，先核实 `P`、已提交起点、路径和分支均可安全使用，`B` 中 `.sweetagent/` 下只允许跟踪普通文件 `agents.md`，Full 再按需创建目录并初始化上述忽略文件。无 Git、无提交、外部权限不足或成员无法访问 `W` 时说明缺口，申请必要权限或询问可用外部目录；不退回原目录开发、不重复创建、不自动初始化仓库。
 
 ## 只在任务树工作
 

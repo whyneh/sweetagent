@@ -87,6 +87,21 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual((self.work / "feature").read_text(), "implementation")
         self.assertEqual(self.git(self.root, "stash", "list"), "")
 
+    def test_full_preserves_tracked_project_rules(self):
+        rules = ".sweetagent/agents.md"
+        self.put(self.root, rules, "no new dependencies")
+        self.base = self.save(rules)
+        self.cli("start", "--full")
+        self.assertEqual((self.work / rules).read_text(), "no new dependencies")
+        self.assertEqual(self.git(self.work, "status", "--porcelain", "-uall"), "")
+
+    def test_rules_do_not_allow_other_tracked_records(self):
+        self.put(self.root, ".sweetagent/agents.md", "rules")
+        self.put(self.root, ".sweetagent/contract.md", "reserved")
+        self.save(".sweetagent")
+        self.cli("start", blocked=True)
+        self.assertFalse(self.work.exists())
+
     def test_full_records_only_inside_ignored_task_directory(self):
         self.start("--full")
         self.put(self.work, ".sweetagent/contract.md", "process")
